@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { getConfidentialityRuntime, HVCL_REJECT_MESSAGE } from '@/lib/confidentiality'
 import { requireCommanderSession } from '@/lib/security/commanderSession'
 import { RESEARCH_PROVIDER_ENV } from '@/lib/research-engine/config/providerEnv'
 import { executeResearch } from '@/lib/research-engine/core/execute'
@@ -68,9 +69,38 @@ export async function POST(req: Request) {
 
   const startedAt = new Date().toISOString()
   const started = Date.now()
+  const disclosure = getConfidentialityRuntime().protectExternalResearch({
+    boundary: 'api.research.search',
+    text: body.text.trim(),
+  })
+  if (disclosure.decision === 'reject') {
+    recordResearchAudit({
+      operation: 'search',
+      provider: 'multi',
+      queryHash: null,
+      startedAt,
+      durationMs: Date.now() - started,
+      resultCount: 0,
+      outcome: 'failure',
+      errorCategory: 'confidentiality_rejected',
+      requestedBy: commander.userId,
+    })
+    return NextResponse.json({
+      tool: 'research-engine-search',
+      status: 'rejected',
+      message: HVCL_REJECT_MESSAGE,
+      confidentiality: {
+        eventId: disclosure.event.eventId,
+        decision: disclosure.decision,
+        reasons: disclosure.event.reasons,
+        classes: disclosure.event.classes,
+      },
+      secretsExposed: false,
+    }, { status: 422 })
+  }
 
   const { summary, documents } = await executeResearch({
-    text: body.text.trim(),
+    text: disclosure.text,
     intent: (body.intent as ResearchQueryIntent | undefined) ?? null,
     providers,
     maxResults: Math.min(typeof body.maxResults === 'number' ? body.maxResults : 20, MAX_RESULTS_CEILING),
@@ -84,7 +114,7 @@ export async function POST(req: Request) {
   recordResearchAudit({
     operation: 'search',
     provider: 'multi',
-    queryHash: redactedQueryHash(body.text),
+    queryHash: redactedQueryHash(disclosure.text),
     startedAt,
     durationMs: Date.now() - started,
     resultCount: summary.resultCount,
