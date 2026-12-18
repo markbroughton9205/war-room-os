@@ -1,0 +1,19 @@
+{
+  "layerId": "higher-vision-confidentiality-layer",
+  "version": 2,
+  "enabled": true,
+  "protectedClasses": [
+    "private_agent_identity",
+    "inter_agent_message",
+    "orchestration_metadata",
+    "development_telemetry",
+    "unpublished_research",
+    "knowledge_vault",
+    "founder_information",
+    "credential",
+    "raw_debug",
+    "infrastructure_detail"
+  ],
+  "auditMaxRecords": 500,
+  "auditRetentionDays": 14
+}

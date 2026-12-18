@@ -34,6 +34,10 @@ const PUBLIC_API_PATHS = new Set([
   '/api/payments/proof',
   '/api/tools/internet/status',
   '/api/tools/research',
+  // Commander audit enforces requireCommanderSession, including the loopback
+  // desktop session. The blanket Supabase 401 would reject that session
+  // before the route can verify it.
+  '/api/council/confidentiality',
 ])
 
 const PUBLIC_API_PREFIXES = ['/api/debug/']

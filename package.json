@@ -18,6 +18,7 @@
     "validate:council-live-routing": "node --loader ./scripts/ts-extension-loader.mjs --experimental-transform-types scripts/run-council-live-routing-validation.mjs",
     "validate:council-general-local-activation": "node --loader ./scripts/ts-extension-loader.mjs --experimental-transform-types scripts/run-council-general-local-activation-validation.mjs",
     "validate:council-nebula": "node --loader ./scripts/ts-extension-loader.mjs --experimental-transform-types scripts/run-council-nebula-validation.mjs",
+    "validate:hvcl": "node --loader ./scripts/ts-extension-loader.mjs --experimental-transform-types lib/confidentiality/hvcl.validation.ts",
     "validate:council-live-group-execution": "node --loader ./scripts/ts-extension-loader.mjs --experimental-transform-types scripts/run-live-group-execution-validation.mjs",
     "validate:mission-runtime": "node --loader ./scripts/ts-extension-loader.mjs --experimental-transform-types scripts/run-mission-runtime-validation.mjs",
     "validate:ui": "node --loader ./scripts/ts-extension-loader.mjs --experimental-transform-types lib/ui/matrixStatusBus.validation.ts && node --loader ./scripts/ts-extension-loader.mjs --experimental-transform-types lib/ui/runtimeEventBridge.validation.ts",
@@ -98,6 +99,7 @@
     "react-dom": "19.2.4"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/postcss": "^4",
     "@types/leaflet": "^1.9.22",
     "@types/node": "^20",

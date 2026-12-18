@@ -1,4 +1,6 @@
 import type { CouncilOrchestrationFamily } from '@/components/council/councilSessionTypes'
+import { getConfidentialityRuntime, HVCL_REJECT_MESSAGE } from '@/lib/confidentiality'
+import type { ProtectedAttachment } from '@/lib/confidentiality'
 import { envHasUsableProviderSecret } from '@/lib/providers/secretPresence'
 import { configuredXAIModel } from '@/lib/ai/providers/xai'
 import { geminiAllowedGenerateContentIds, geminiOrderedCandidates, fetchGeminiListModelsJson } from '@/lib/ai/providers/geminiGenerative'
@@ -113,7 +115,29 @@ export async function streamCouncilFamily(input: {
   parentSignal?: AbortSignal
   onDelta: StreamDeltaHandler
   budget?: StreamTimeoutBudget
+  /** Structured material that must not be copied into the provider prompt. */
+  confidentialAttachments?: readonly ProtectedAttachment[]
 }): Promise<StreamedCouncilCall> {
+  const disclosure = getConfidentialityRuntime().protectExternalFrontier({
+    boundary: 'external.frontier.streamProvider',
+    family: input.family,
+    system: input.system,
+    prompt: input.prompt,
+    attachments: input.confidentialAttachments,
+  })
+  if (disclosure.decision === 'reject') {
+    return {
+      ok: false,
+      text: '',
+      partial: false,
+      status: 'FAILED',
+      httpStatus: 400,
+      error: HVCL_REJECT_MESSAGE,
+      failureLayer: 'REQUEST',
+      attempt: 1,
+    }
+  }
+
   const budget = input.budget ?? resolveStreamTimeoutBudget(input.timeoutKind)
   let attempt = 0
   let visible = false
@@ -128,8 +152,8 @@ export async function streamCouncilFamily(input: {
     try {
       const result = await invokeFamilyStream({
         family: input.family,
-        system: input.system,
-        prompt: input.prompt,
+        system: disclosure.system,
+        prompt: disclosure.prompt,
         maxTokens: input.maxTokens,
         signal: timeouts.signal,
         onDelta: delta => {

@@ -7,6 +7,8 @@ import {
   type KimiErrorKind,
 } from '@/lib/providers/kimi'
 import { compactDisplayWhitespace, toDisplayText } from '@/lib/council/toDisplayText'
+import { getConfidentialityRuntime, HVCL_REJECT_MESSAGE } from '@/lib/confidentiality'
+import type { ProtectedAttachment } from '@/lib/confidentiality'
 import { sanitizeProviderPublicError } from '@/lib/providers/publicError'
 import { envHasUsableProviderSecret } from '@/lib/providers/secretPresence'
 
@@ -216,10 +218,24 @@ export async function invokeDirectCouncilProvider(
      * framing (e.g. the hosted coder's structured-proposal instructions). Every existing Council
      * caller omits this and gets MINIMAL_SYSTEM exactly as before. */
     system?: string
+    /** Structured material that must not be copied into the provider prompt. */
+    confidentialAttachments?: readonly ProtectedAttachment[]
   },
 ): Promise<DirectProviderCallResult> {
   const userPrompt = toDisplayText(prompt) || 'Reply with OK only.'
   const system = opts?.system ?? MINIMAL_SYSTEM
+  const disclosure = getConfidentialityRuntime().protectExternalFrontier({
+    boundary: 'external.frontier.providerDirectCall',
+    family,
+    system,
+    prompt: userPrompt,
+    attachments: opts?.confidentialAttachments,
+  })
+  if (disclosure.decision === 'reject') {
+    return { ok: false, text: '', transportStatus: 'unavailable', error: HVCL_REJECT_MESSAGE }
+  }
+  const safePrompt = disclosure.prompt
+  const safeSystem = disclosure.system
   const maxTokens = opts?.maxTokens ?? DEFAULT_MAX_TOKENS
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const ac = new AbortController()
@@ -227,27 +243,27 @@ export async function invokeDirectCouncilProvider(
 
   try {
     if (family === 'chatgpt' || family === 'baby') {
-      return await callOpenAi(userPrompt, system, maxTokens, ac.signal)
+      return await callOpenAi(safePrompt, safeSystem, maxTokens, ac.signal)
     }
     if (family === 'claude') {
-      return await callAnthropic(userPrompt, system, maxTokens, ac.signal)
+      return await callAnthropic(safePrompt, safeSystem, maxTokens, ac.signal)
     }
     if (family === 'red_team') {
       return await callAnthropic(
-        userPrompt,
-        `${system} Flag unsupported certainty only when visible in the prompt.`,
+        safePrompt,
+        `${safeSystem} Flag unsupported certainty only when visible in the prompt.`,
         maxTokens,
         ac.signal,
       )
     }
     if (family === 'grok') {
-      return await callGrokDirect(userPrompt, system, timeoutMs, maxTokens)
+      return await callGrokDirect(safePrompt, safeSystem, timeoutMs, maxTokens)
     }
     if (family === 'gemini') {
-      return await callGeminiDirect(userPrompt, system, maxTokens, timeoutMs)
+      return await callGeminiDirect(safePrompt, safeSystem, maxTokens, timeoutMs)
     }
     if (family === 'kimi') {
-      return await callKimiDirect(userPrompt, system, timeoutMs, maxTokens)
+      return await callKimiDirect(safePrompt, safeSystem, timeoutMs, maxTokens)
     }
     return { ok: false, text: '', transportStatus: 'unavailable', error: 'unknown provider' }
   } catch (error) {
