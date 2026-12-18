@@ -224,8 +224,8 @@ export async function invokeDirectCouncilProvider(
 ): Promise<DirectProviderCallResult> {
   const userPrompt = toDisplayText(prompt) || 'Reply with OK only.'
   const system = opts?.system ?? MINIMAL_SYSTEM
-  const disclosure = getConfidentialityRuntime().protectCouncilMember({
-    boundary: 'council.providerDirectCall',
+  const disclosure = getConfidentialityRuntime().protectExternalFrontier({
+    boundary: 'external.frontier.providerDirectCall',
     family,
     system,
     prompt: userPrompt,

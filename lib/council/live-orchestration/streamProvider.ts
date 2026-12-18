@@ -118,8 +118,8 @@ export async function streamCouncilFamily(input: {
   /** Structured material that must not be copied into the provider prompt. */
   confidentialAttachments?: readonly ProtectedAttachment[]
 }): Promise<StreamedCouncilCall> {
-  const disclosure = getConfidentialityRuntime().protectCouncilMember({
-    boundary: 'council.live-orchestration.streamProvider',
+  const disclosure = getConfidentialityRuntime().protectExternalFrontier({
+    boundary: 'external.frontier.streamProvider',
     family: input.family,
     system: input.system,
     prompt: input.prompt,

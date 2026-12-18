@@ -1,3 +1,4 @@
+import { OPERATOR_CONTEXT_FACTS } from '@/lib/council/providerIdentity'
 import { redactSecretsFromOutput } from '@/lib/native-builder/outputRedaction'
 import {
   CONFIDENTIALITY_CLASSES,
@@ -8,11 +9,17 @@ import {
 
 export const DEFAULT_HVCL_CONFIG: HvclConfig = {
   layerId: HVCL_LAYER_ID,
-  version: 1,
+  version: 2,
   enabled: true,
   protectedClasses: [...CONFIDENTIALITY_CLASSES],
   auditMaxRecords: 500,
+  auditRetentionDays: 14,
 }
+
+/** Standing operator facts that identify the Founder. These stay in internal Council records and are removed from external payloads. */
+export const FOUNDER_PERSONAL_CONTEXT_LINES = OPERATOR_CONTEXT_FACTS.filter(line =>
+  line.startsWith('Operator:') || line.startsWith('Base:') || line.startsWith('Business:'),
+)
 
 const KEY_CLASSES: Record<string, ConfidentialityClass> = {
   privateagentid: 'private_agent_identity',
@@ -70,6 +77,18 @@ export function activeWithholdClasses(config: HvclConfig): Set<ConfidentialityCl
     if (isConfidentialityClass(name)) classes.add(name)
   }
   return classes
+}
+
+export function stripFounderPersonalContext(text: string): { text: string; removed: string[] } {
+  let next = text
+  const removed: string[] = []
+  for (const line of FOUNDER_PERSONAL_CONTEXT_LINES) {
+    if (!next.includes(line)) continue
+    removed.push(line)
+    next = next.split(line).join('')
+  }
+  next = next.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+  return { text: next, removed }
 }
 
 export function scrubCredentials(text: string): { text: string; hit: boolean } {
@@ -146,7 +165,10 @@ export function withoutConfidentialDevelopmentTelemetry<T>(
 }
 
 function walk(value: unknown, classes: Set<ConfidentialityClass>, depth: number, seen: WeakSet<object>): unknown {
-  if (typeof value === 'string') return redactSecretsFromOutput(value)
+  if (typeof value === 'string') {
+    const personal = classes.has('founder_information') ? stripFounderPersonalContext(value).text : value
+    return redactSecretsFromOutput(personal)
+  }
   if (value == null || typeof value === 'number' || typeof value === 'boolean') return value
   if (typeof value === 'bigint') return value.toString()
   if (typeof value !== 'object') return null

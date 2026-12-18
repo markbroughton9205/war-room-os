@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -10,7 +10,7 @@ import { streamCouncilFamily } from '@/lib/council/live-orchestration/streamProv
 import { readHvclConfig } from './config'
 import { HVCL_LAYER_ID, HVCL_REJECT_MESSAGE } from './types'
 import { withoutConfidentialDevelopmentTelemetry } from './policy'
-import { createConfidentialityRuntime, reloadConfidentialityRuntime } from './runtime'
+import { createConfidentialityRuntime, getConfidentialityRuntime, reloadConfidentialityRuntime } from './runtime'
 
 type CaseResult = { name: string; pass: boolean; detail: string }
 
@@ -44,27 +44,35 @@ function tempRuntime(enabled = true, version = 1) {
 function testCommittedConfig(): CaseResult[] {
   const config = readHvclConfig(path.join(process.cwd(), 'data/confidentiality/hvcl-config.json'))
   return [
-    check('committed_config_enables_layer', config.enabled && config.version === 1 && config.layerId === HVCL_LAYER_ID, `enabled=${config.enabled} version=${config.version}`),
-    check('committed_config_lists_protected_classes', config.protectedClasses.includes('knowledge_vault') && config.protectedClasses.includes('credential'), `classes=${config.protectedClasses.length}`),
+    check('committed_config_enables_layer', config.enabled && config.version === 2 && config.layerId === HVCL_LAYER_ID && config.auditRetentionDays === 14, `enabled=${config.enabled} version=${config.version} retention=${config.auditRetentionDays}`),
+    check('committed_config_lists_protected_classes', config.protectedClasses.includes('knowledge_vault') && config.protectedClasses.includes('founder_information') && config.protectedClasses.includes('credential'), `classes=${config.protectedClasses.length}`),
   ]
 }
 
-function testCouncilPromptPreserved(): CaseResult[] {
-  const { runtime } = tempRuntime()
+function outboundHasFounderPersonalContext(value: string): boolean {
+  return value.includes('Ra\'el (Mark)') || value.includes('Akron, Ohio') || value.includes('Broughton Transports')
+}
+
+function testFrontierWithholdsFounderContext(): CaseResult[] {
+  const { runtime, auditPath } = tempRuntime()
   const identity = buildProviderIdentityPromptLayer('claude')
   const nebula = buildNebulaInteractionRuleForSeat('claude', 'fallback role')
   const system = `${identity} ${nebula}`
   const prompt = 'Commander message: continue the harbor capacity discussion.'
-  const result = runtime.protectCouncilMember({
-    boundary: 'fixture.council',
+  const result = runtime.protectExternalFrontier({
+    boundary: 'fixture.frontier',
     family: 'claude',
     system,
     prompt,
   })
+  const live = JSON.stringify(runtime.readFounderView())
+  const audit = readFileSync(auditPath, 'utf8')
   return [
-    check('council_member_prompt_allowed_unchanged', result.decision === 'allow' && result.system === system && result.prompt === prompt, `decision=${result.decision}`),
-    check('council_identity_and_founder_context_remain', result.system.includes('ORION') && result.system.includes("Ra'el (Mark)") && result.system.includes('Akron'), 'identity block checked'),
-    check('nebula_role_text_remains', result.system.includes(nebula), `nebulaLength=${nebula.length}`),
+    check('frontier_audience_is_external', result.event.audience === 'external_frontier' && result.decision === 'redact', `audience=${result.event.audience} decision=${result.decision}`),
+    check('frontier_withholds_founder_personal_context', !outboundHasFounderPersonalContext(result.system) && !outboundHasFounderPersonalContext(result.prompt), 'outbound personal-context check'),
+    check('frontier_keeps_role_mission_and_request', result.system.includes('ORION') && result.system.includes('Mission:') && result.system.includes(nebula) && result.prompt === prompt, 'role and request checked'),
+    check('live_founder_view_keeps_withheld_personal_context', outboundHasFounderPersonalContext(live) && !containsSecret(live), 'in-process copy checked'),
+    check('audit_file_omits_founder_personal_context', !outboundHasFounderPersonalContext(audit) && audit.includes('"audience":"external_frontier"'), 'disk copy checked'),
   ]
 }
 
@@ -84,7 +92,8 @@ function testInternalExchangeRetained(): CaseResult[] {
     check('internal_payload_reference_kept', retained.decision === 'retain_internal' && retained.payload === payload, retained.decision),
     check('internal_agent_identity_and_handshake_still_present', payload.privateAgentId === 'seat-orion-internal' && payload.handshake === 'nebula-genesis:ready', 'fields checked'),
     check('founder_can_read_internal_handshake', serialized.includes('seat-orion-internal') && serialized.includes('nebula-genesis:ready'), 'founder copy checked'),
-    check('internal_audit_does_not_store_credential', !containsSecret(serialized) && !containsSecret(audit), `viewLeaks=${containsSecret(serialized)} fileLeaks=${containsSecret(audit)}`),
+    check('internal_exchange_is_not_an_external_audience', retained.event.audience === 'internal_council', retained.event.audience),
+    check('internal_audit_file_omits_handshake_and_credential', !audit.includes('nebula-genesis:ready') && !audit.includes('seat-orion-internal') && !containsSecret(serialized) && !containsSecret(audit), `viewLeaks=${containsSecret(serialized)} fileLeaks=${containsSecret(audit)}`),
   ]
 }
 
@@ -148,6 +157,42 @@ function testTelemetryAndNamedHelper(): CaseResult[] {
     check('without_confidential_development_telemetry_removes_protected_keys', !('developmentTelemetry' in cleaned) && !('orchestrationMetadata' in cleaned) && !('apiKey' in cleaned) && !containsSecret(JSON.stringify(cleaned)), 'protected keys checked'),
     check('telemetry_with_legitimate_fields_redacts', disclosed.decision === 'redact' && disclosed.value?.route === '/api/chat' && disclosed.value.promptCharCount === 12 && !('developmentTelemetry' in (disclosed.value ?? {})), disclosed.decision),
     check('telemetry_without_legitimate_fields_rejected', rejected.decision === 'reject' && rejected.value === null && !containsSecret(audit), rejected.decision),
+  ]
+}
+
+function testAuditRetentionAndAccess(): CaseResult[] {
+  const dir = mkdtempSync(path.join(tmpdir(), 'hvcl-retain-'))
+  const configPath = path.join(dir, 'hvcl-config.json')
+  const auditPath = path.join(dir, 'hvcl-audit.jsonl')
+  writeFileSync(configPath, JSON.stringify({
+    layerId: HVCL_LAYER_ID,
+    version: 2,
+    enabled: true,
+    auditMaxRecords: 20,
+    auditRetentionDays: 14,
+  }))
+  const base = {
+    boundary: 'fixture.retention',
+    audience: 'external_frontier',
+    decision: 'redact',
+    reasons: ['Protected fields were withheld.'],
+    classes: ['knowledge_vault'],
+    outbound: { present: true, fingerprint: 'fp_fixture', charCount: 4 },
+    withheld: [],
+    persisted: true,
+  }
+  const expired = { ...base, eventId: 'hvcl_old', at: '2020-01-01T00:00:00.000Z', founderCopies: [{ class: 'knowledge_vault', key: 'knowledgeVault', text: 'synthetic-expired-private' }] }
+  const recent = { ...base, eventId: 'hvcl_recent', at: new Date().toISOString(), founderCopies: [{ class: 'knowledge_vault', key: 'knowledgeVault', text: 'synthetic-recent-private' }] }
+  writeFileSync(auditPath, `${JSON.stringify(expired)}\n${JSON.stringify(recent)}\n`)
+  const runtime = createConfidentialityRuntime({ configPath, auditPath })
+  const view = runtime.readFounderView()
+  const audit = readFileSync(auditPath, 'utf8')
+  const fileMode = statSync(auditPath).mode & 0o777
+  const dirMode = statSync(dir).mode & 0o777
+  return [
+    check('expired_audit_rows_are_dropped', view.events.length === 1 && view.events[0]?.eventId === 'hvcl_recent' && !audit.includes('hvcl_old'), `events=${view.events.length}`),
+    check('reloaded_private_copies_are_not_kept', view.events.every(event => event.founderCopies.length === 0) && !audit.includes('synthetic-recent-private') && !audit.includes('synthetic-expired-private'), 'copies checked'),
+    check('audit_file_and_directory_are_owner_only', fileMode === 0o600 && dirMode === 0o700, `file=${fileMode.toString(8)} dir=${dirMode.toString(8)}`),
   ]
 }
 
@@ -278,23 +323,95 @@ async function testProviderBoundaries(): Promise<CaseResult[]> {
     ))
   })
 
+  await withFetchStub(async calls => {
+    const identity = buildProviderIdentityPromptLayer('chatgpt')
+    const streamed = await streamCouncilFamily({
+      family: 'chatgpt',
+      system: identity,
+      prompt: QUESTION,
+      maxTokens: 16,
+      timeoutKind: 'council',
+      onDelta: () => undefined,
+      confidentialAttachments: [
+        { class: 'knowledge_vault', key: 'knowledgeVault', value: 'synthetic-vault-token-HVCL-77' },
+        { class: 'inter_agent_message', key: 'handshake', value: 'synthetic-handshake-HVCL' },
+        { class: 'development_telemetry', key: 'developmentTelemetry', value: 'synthetic-telemetry-HVCL' },
+      ],
+    })
+    const body = calls[0]?.body ?? ''
+    const authorization = calls[0]?.authorization ?? ''
+    results.push(check(
+      'frontier_outbound_withholds_personal_and_structured_metadata',
+      calls.length === 1
+        && body.includes(QUESTION)
+        && body.includes('AURORA')
+        && body.includes('Mission:')
+        && !outboundHasFounderPersonalContext(body)
+        && !body.includes('synthetic-vault-token-HVCL-77')
+        && !body.includes('synthetic-handshake-HVCL')
+        && !body.includes('synthetic-telemetry-HVCL')
+        && !body.includes(HEADER_KEY)
+        && authorization === `Bearer ${HEADER_KEY}`
+        && streamed.error !== HVCL_REJECT_MESSAGE,
+      `calls=${calls.length} question=${body.includes(QUESTION)} role=${body.includes('AURORA')} personal=${outboundHasFounderPersonalContext(body)} vault=${body.includes('synthetic-vault-token-HVCL-77')} handshake=${body.includes('synthetic-handshake-HVCL')} telemetry=${body.includes('synthetic-telemetry-HVCL')} keyInBody=${body.includes(HEADER_KEY)} authHeader=${authorization.startsWith('Bearer ')}`,
+    ))
+  })
+
+  const live = JSON.stringify(getConfidentialityRuntime().readFounderView())
   const audit = readFileSync(auditPath, 'utf8')
   const view = reloadConfidentialityRuntime().readFounderView()
   const serialized = JSON.stringify(view)
-  results.push(check('provider_audit_file_has_reject_and_redact_without_secrets', audit.includes('"decision":"reject"') && audit.includes('"decision":"redact"') && !containsSecret(audit), `leaks=${containsSecret(audit)}`))
-  results.push(check('founder_view_after_restart_shows_vault_reason_not_secret', serialized.includes(VAULT) && serialized.includes('withheld') && !containsSecret(serialized), `leaks=${containsSecret(serialized)}`))
+  const fileMode = statSync(auditPath).mode & 0o777
+  results.push(check('provider_audit_file_has_reject_and_redact_without_secrets', audit.includes('"decision":"reject"') && audit.includes('"decision":"redact"') && audit.includes('"audience":"external_frontier"') && !containsSecret(audit) && !outboundHasFounderPersonalContext(audit), `leaks=${containsSecret(audit)} personal=${outboundHasFounderPersonalContext(audit)}`))
+  results.push(check('live_process_keeps_withheld_vault_copy', live.includes(VAULT) && live.includes('synthetic-vault-token-HVCL-77') && !containsSecret(live), `leaks=${containsSecret(live)}`))
+  results.push(check(
+    'restarted_founder_view_keeps_decision_without_private_text',
+    !serialized.includes(VAULT)
+      && !serialized.includes('synthetic-vault-token-HVCL-77')
+      && !audit.includes(VAULT)
+      && !audit.includes('synthetic-vault-token-HVCL-77')
+      && view.events.some(event => event.decision === 'redact' && event.classes.includes('knowledge_vault'))
+      && view.events.every(event => event.founderCopies.length === 0)
+      && !containsSecret(serialized),
+    `events=${view.events.length} leaks=${containsSecret(serialized)}`,
+  ))
+  results.push(check('provider_audit_file_is_owner_only', fileMode === 0o600, fileMode.toString(8)))
   return results
+}
+
+async function testCommanderGate(): Promise<CaseResult[]> {
+  try {
+    const route = await import('@/app/api/council/confidentiality/route')
+    const response = await route.GET()
+    const body = await response.text()
+    const denied = response.status === 401 || response.status === 403 || response.status === 503
+    return [check(
+      'unauthenticated_commander_audit_is_denied',
+      denied && !body.includes(VAULT) && !outboundHasFounderPersonalContext(body) && !body.includes('founderCopies'),
+      `status=${response.status}`,
+    )]
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'unknown'
+    const outsideRequest = /request scope|outside a request|called outside/i.test(message)
+    return [check(
+      'unauthenticated_commander_audit_is_denied',
+      outsideRequest,
+      outsideRequest ? 'route requires a request scope before any audit is returned' : message.slice(0, 180),
+    )]
+  }
 }
 
 export async function runHvclValidation(): Promise<CaseResult[]> {
   return [
     ...testCommittedConfig(),
-    ...testCouncilPromptPreserved(),
+    ...testFrontierWithholdsFounderContext(),
     ...testInternalExchangeRetained(),
     ...testResearchAllowAndReject(),
     ...testTelemetryAndNamedHelper(),
+    ...testAuditRetentionAndAccess(),
     ...testRestartSurvives(),
     ...await testProviderBoundaries(),
+    ...await testCommanderGate(),
   ]
 }
 

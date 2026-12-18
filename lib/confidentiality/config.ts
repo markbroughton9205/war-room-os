@@ -17,6 +17,9 @@ export function normalizeHvclConfig(value: unknown): HvclConfig {
   const auditMaxRecords = typeof record.auditMaxRecords === 'number' && record.auditMaxRecords >= 1
     ? Math.floor(record.auditMaxRecords)
     : DEFAULT_HVCL_CONFIG.auditMaxRecords
+  const auditRetentionDays = typeof record.auditRetentionDays === 'number' && record.auditRetentionDays >= 1
+    ? Math.floor(record.auditRetentionDays)
+    : DEFAULT_HVCL_CONFIG.auditRetentionDays
   const enabled = typeof record.enabled === 'boolean' ? record.enabled : true
   const uniqueClasses: ConfidentialityClass[] = []
   for (const name of classes) {
@@ -28,6 +31,7 @@ export function normalizeHvclConfig(value: unknown): HvclConfig {
     enabled,
     protectedClasses: uniqueClasses.length > 0 ? uniqueClasses : [...DEFAULT_HVCL_CONFIG.protectedClasses],
     auditMaxRecords,
+    auditRetentionDays,
   }
 }
 

@@ -11,6 +11,7 @@ import {
   parseResearchObject,
   safeStringify,
   scrubCredentials,
+  stripFounderPersonalContext,
   withoutConfidentialDevelopmentTelemetry,
 } from './policy'
 import {
@@ -47,14 +48,32 @@ export function protectCouncilMemberOutbound(
   record: AuditRecorder,
 ): CouncilMemberDisclosure {
   const classes = activeWithholdClasses(config)
-  const system = scrubCredentials(input.system)
-  const prompt = scrubCredentials(input.prompt)
+  const personalActive = classes.has('founder_information')
+  const systemPersonal = personalActive ? stripFounderPersonalContext(input.system) : { text: input.system, removed: [] as string[] }
+  const promptPersonal = personalActive ? stripFounderPersonalContext(input.prompt) : { text: input.prompt, removed: [] as string[] }
+  const system = scrubCredentials(systemPersonal.text)
+  const prompt = scrubCredentials(promptPersonal.text)
   const withheld: WithheldRecord[] = []
   const founderCopies: FounderCopy[] = []
   const reasons: string[] = []
+  const personalRemoved = [...systemPersonal.removed, ...promptPersonal.removed]
+  if (personalRemoved.length > 0) {
+    reasons.push('Founder personal context was withheld from the external frontier provider.')
+    withheld.push({
+      class: 'founder_information',
+      key: 'operatorPersonalContext',
+      fingerprint: fingerprint(personalRemoved.join('\n')),
+      founderReadable: true,
+    })
+    founderCopies.push({
+      class: 'founder_information',
+      key: 'operatorPersonalContext',
+      text: personalRemoved.join('\n').slice(0, 480),
+    })
+  }
 
   if (system.hit || prompt.hit) {
-    reasons.push('Credential material was removed from the council member prompt.')
+    reasons.push('Credential material was removed from the external frontier prompt.')
     pushCredentialHit(withheld, 'system', input.system, system.hit)
     pushCredentialHit(withheld, 'prompt', input.prompt, prompt.hit)
   }
@@ -75,7 +94,7 @@ export function protectCouncilMemberOutbound(
       continue
     }
     if (!active) continue
-    reasons.push(`Protected ${attachment.class} attachment "${attachment.key}" was withheld from the council member prompt.`)
+    reasons.push(`Protected ${attachment.class} attachment "${attachment.key}" was withheld from the external frontier provider.`)
     const copy = founderCopyFor(attachment.class, attachment.key, raw)
     withheld.push({
       class: attachment.class,
@@ -89,11 +108,11 @@ export function protectCouncilMemberOutbound(
   const promptOk = hasLegitimateRequestText(prompt.text)
   if (!promptOk) {
     reasons.push('Outbound disclosure was rejected because the council prompt had no legitimate request after protection.')
-    reasons.unshift(`Authorized council participant: ${input.family}.`)
+    reasons.unshift(`External frontier family ${input.family}. This transmission is not an internal council exchange.`)
     const event = buildEvent({
       config,
       boundary: input.boundary,
-      audience: 'council_member',
+      audience: 'external_frontier',
       decision: 'reject',
       reasons,
       withheld,
@@ -105,14 +124,14 @@ export function protectCouncilMemberOutbound(
   }
 
   const changed = system.hit || prompt.hit || withheld.length > 0
-  if (!changed) reasons.push('Council member prompt was preserved for authorized participation.')
+  if (!changed) reasons.push('External frontier prompt had no confidential material.')
   if (!config.enabled) reasons.push('Class withholding is disabled. Credential scrubbing still ran. Attachments were not copied into the prompt.')
-  reasons.unshift(`Authorized council participant: ${input.family}.`)
+  reasons.unshift(`External frontier family ${input.family}. This transmission is not an internal council exchange.`)
   const decision: 'allow' | 'redact' = changed ? 'redact' : 'allow'
   const event = buildEvent({
     config,
     boundary: input.boundary,
-    audience: 'council_member',
+    audience: 'external_frontier',
     decision,
     reasons,
     withheld,
@@ -186,7 +205,22 @@ export function protectExternalResearchDisclosure(
     return { decision: 'reject', text: '', publicError: HVCL_REJECT_MESSAGE, event }
   }
 
-  const scrubbed = scrubCredentials(query)
+  const personalQuery = classes.has('founder_information') ? stripFounderPersonalContext(query) : { text: query, removed: [] as string[] }
+  if (personalQuery.removed.length > 0) {
+    reasons.push('Founder personal context was withheld from the external research request.')
+    withheld.push({
+      class: 'founder_information',
+      key: 'operatorPersonalContext',
+      fingerprint: fingerprint(personalQuery.removed.join('\n')),
+      founderReadable: true,
+    })
+    founderCopies.push({
+      class: 'founder_information',
+      key: 'operatorPersonalContext',
+      text: personalQuery.removed.join('\n').slice(0, 480),
+    })
+  }
+  const scrubbed = scrubCredentials(personalQuery.text)
   if (scrubbed.hit) {
     reasons.push('Credential material was removed from the research query.')
     pushCredentialHit(withheld, 'query', query, true)
@@ -312,6 +346,7 @@ export function buildFounderConfidentialityView(
       protectedClasses: [...config.protectedClasses],
       auditPersistence,
       auditRecords: events.length,
+      auditRetentionDays: config.auditRetentionDays,
     },
     events: [...events].reverse().map(event => ({
       eventId: event.eventId,
@@ -338,18 +373,35 @@ export function buildFounderConfidentialityView(
 
 function disclosePlainText(input: {
   boundary: string
-  audience: Extract<ConfidentialityAudience, 'external_research' | 'council_member'>
+  audience: Extract<ConfidentialityAudience, 'external_research' | 'external_frontier'>
   original: string
   preservedReason: string
   config: HvclConfig
   record: AuditRecorder
 }): ResearchDisclosure {
-  const scrubbed = scrubCredentials(input.original)
+  const personalActive = activeWithholdClasses(input.config).has('founder_information')
+  const personal = personalActive ? stripFounderPersonalContext(input.original) : { text: input.original, removed: [] as string[] }
+  const scrubbed = scrubCredentials(personal.text)
   const reasons = [input.preservedReason]
   const withheld: WithheldRecord[] = []
+  const founderCopies: FounderCopy[] = []
+  if (personal.removed.length > 0) {
+    reasons.unshift('Founder personal context was withheld from the external request.')
+    withheld.push({
+      class: 'founder_information',
+      key: 'operatorPersonalContext',
+      fingerprint: fingerprint(personal.removed.join('\n')),
+      founderReadable: true,
+    })
+    founderCopies.push({
+      class: 'founder_information',
+      key: 'operatorPersonalContext',
+      text: personal.removed.join('\n').slice(0, 480),
+    })
+  }
   if (scrubbed.hit) {
     reasons.unshift('Credential material was removed from the outbound text.')
-    pushCredentialHit(withheld, 'text', input.original, true)
+    pushCredentialHit(withheld, 'text', personal.text, true)
   }
   if (!hasLegitimateRequestText(scrubbed.text)) {
     reasons.push('Outbound disclosure was rejected because the payload had no legitimate request after protection.')
@@ -360,13 +412,13 @@ function disclosePlainText(input: {
       decision: 'reject',
       reasons,
       withheld,
-      founderCopies: [],
+      founderCopies,
       outboundText: '',
       record: input.record,
     })
     return { decision: 'reject', text: '', publicError: HVCL_REJECT_MESSAGE, event }
   }
-  const decision: 'allow' | 'redact' = scrubbed.hit ? 'redact' : 'allow'
+  const decision: 'allow' | 'redact' = scrubbed.hit || personal.removed.length > 0 ? 'redact' : 'allow'
   const event = buildEvent({
     config: input.config,
     boundary: input.boundary,
@@ -374,7 +426,7 @@ function disclosePlainText(input: {
     decision,
     reasons,
     withheld,
-    founderCopies: [],
+    founderCopies,
     outboundText: scrubbed.text,
     record: input.record,
   })

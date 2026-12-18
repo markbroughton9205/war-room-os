@@ -18,10 +18,10 @@ export const CONFIDENTIALITY_CLASSES = [
 export type ConfidentialityClass = (typeof CONFIDENTIALITY_CLASSES)[number]
 
 export const CONFIDENTIALITY_AUDIENCES = [
-  'council_member',
+  'internal_council',
+  'external_frontier',
   'external_research',
   'external_telemetry',
-  'internal_council',
 ] as const
 
 export type ConfidentialityAudience = (typeof CONFIDENTIALITY_AUDIENCES)[number]
@@ -34,6 +34,7 @@ export type HvclConfig = {
   enabled: boolean
   protectedClasses: ConfidentialityClass[]
   auditMaxRecords: number
+  auditRetentionDays: number
 }
 
 export type ProtectedAttachment = {
@@ -114,6 +115,7 @@ export type FounderConfidentialityView = {
     protectedClasses: ConfidentialityClass[]
     auditPersistence: 'file' | 'memory'
     auditRecords: number
+    auditRetentionDays: number
   }
   events: Array<Omit<ConfidentialityAuditEvent, 'layerId' | 'layerVersion'>>
 }
