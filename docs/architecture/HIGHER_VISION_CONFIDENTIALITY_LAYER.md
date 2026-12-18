@@ -26,7 +26,9 @@ Checked on 2026-12-18:
 - GitHub's last recorded Production deployment for this repository is commit `fbccd3438b3e27c4c6670ac62dd9d6cfc32c7132` (2026-08-25). That commit is an ancestor of current `main` and is 70 commits behind it. Its layout title is still "War Room — Higher Vision Inc".
 - `https://warroomos.com` and `https://www.warroomos.com` returned Cloudflare tunnel error 530. `lib/sovereign-runtime/constants.ts` names `warroomos.com` as the public domain and forbids the desktop app from navigating there. The local sovereign runtime is `127.0.0.1:3847` (core) and `:3848` (UI), plus an NSSM-managed `next start` that reads `.next/build-meta.json`. That machine is not reachable from this cloud workspace.
 
-The previously reported "Founder-Controlled Redaction Layer", a Higher Vision MCP server, and a second copy of this confidentiality module are not in this tree. MCP mentions here are notes about third-party research sources. The two-machine architecture in this repository is the public/remote host plus the local sovereign desktop, not two copies of HVCL.
+The previously reported Founder-Controlled Redaction Layer, a Higher Vision MCP server, and a second copy of this confidentiality module are not in this tree. MCP mentions here are notes about third-party research sources.
+
+The desktop runtime this repository builds is loopback `127.0.0.1:3847` (core) and `:3848` (UI), identified by the install stamp and `.next/build-meta.json`. The Founder operates two physical workstations, SuperNova and Nebula-Genesis. Neither name is a host, process, or install id in this repository. A cloud workspace cannot inspect those machines unless a self-hosted worker is connected. The public website is not either workstation.
 
 Production promotion is a merge and a host deploy. This candidate does not change the installation that is running now.
 
@@ -43,7 +45,7 @@ Internal Council exchange uses `retainInternal` and audience `internal_council`.
 
 Service authorization stays in the provider header built by the existing adapters. HVCL does not read, log, or rewrite those headers. An `authorizationRef` whose value is an environment-variable name is preserved. A credential value is not.
 
-Role instructions that use the call sign Ra'el, such as "Never speak for Ra'el", stay in the frontier system prompt. They are council behavior rules. The standing personal facts in `OPERATOR_CONTEXT_FACTS` that name the person, the home area, and the business do not.
+Role instructions that address the operator by call sign stay in the frontier system prompt. They are council behavior rules. The standing personal facts in `OPERATOR_CONTEXT_FACTS` that name the person, the home area, and the business do not.
 
 ## Founder record
 
@@ -66,7 +68,11 @@ A rejection uses the fixed message `Confidentiality boundary rejected the outbou
 ## Limits
 
 - Standing personal facts are matched as the exact sentences in `OPERATOR_CONTEXT_FACTS` that start with `Operator:`, `Base:`, or `Business:`. A question that itself mentions a place or a business is not rewritten.
-- Role prompts that use the call sign Ra'el still go to frontier providers. They are behavior rules, not the standing personal-fact block.
+- Role prompts that address the operator by call sign still go to frontier providers. They are behavior rules, not the standing personal-fact block.
+- Ordinary prose is not inferred. A private detail written as a normal sentence stays in the outbound prompt. An exact standing fact sentence is removed even when it sits inside a longer prompt.
+- When research JSON contains a protected key, only the legitimate query is sent. When it does not, the whole text is sent, including unclassified fields.
+- `protectExternalTelemetry` has no production caller. Live Council traces stay on their existing local paths. External telemetry protection runs only when a caller uses it.
+- This repository has no Knowledge Vault store, no Research Command module, and no Higher Vision MCP server. Research protection is on `POST /api/research/search`. Vault, handshake, and telemetry values are protected when they arrive as known keys or attachments.
 - Older local scrubbers remain at their existing call sites.
 - On a read-only serverless disk the audit stays in memory for that process. The committed config still loads. File modes `0600` and `0700` apply only where the filesystem accepts them.
 - The in-process founder copies exist until that process exits. They are not written to the audit file.

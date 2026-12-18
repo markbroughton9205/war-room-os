@@ -9,7 +9,7 @@ import { buildProviderIdentityPromptLayer } from '@/lib/council/providerIdentity
 import { streamCouncilFamily } from '@/lib/council/live-orchestration/streamProvider'
 import { readHvclConfig } from './config'
 import { HVCL_LAYER_ID, HVCL_REJECT_MESSAGE } from './types'
-import { withoutConfidentialDevelopmentTelemetry } from './policy'
+import { FOUNDER_PERSONAL_CONTEXT_LINES, withoutConfidentialDevelopmentTelemetry } from './policy'
 import { createConfidentialityRuntime, getConfidentialityRuntime, reloadConfidentialityRuntime } from './runtime'
 
 type CaseResult = { name: string; pass: boolean; detail: string }
@@ -125,6 +125,46 @@ function testResearchAllowAndReject(): CaseResult[] {
     check('founder_sees_withheld_vault_not_credential', serialized.includes(VAULT) && serialized.includes('private founder note') && !containsSecret(serialized), `leaks=${containsSecret(serialized)}`),
     check('disabled_config_releases_vault_text', released.decision !== 'reject' && released.text.includes(VAULT), released.decision),
     check('disabled_config_still_rejects_credential_only', stillRejected.decision === 'reject' && !containsSecret(stillRejected.text) && !containsSecret(stillRejected.publicError), stillRejected.decision),
+  ]
+}
+
+function testStructuredFilterLimits(): CaseResult[] {
+  const { runtime } = tempRuntime()
+  const prose = 'Summarize synthetic lab note HVCL-PROSE-77 about harbor capacity. The note says the operator keeps a private notebook.'
+  const proseResult = runtime.protectExternalFrontier({
+    boundary: 'fixture.prose',
+    family: 'claude',
+    system: 'You are a council role. Stay on the requested question.',
+    prompt: prose,
+  })
+  const exact = FOUNDER_PERSONAL_CONTEXT_LINES[0] ?? ''
+  const embedded = runtime.protectExternalFrontier({
+    boundary: 'fixture.prose',
+    family: 'claude',
+    system: 'You are a council role.',
+    prompt: `Continue the harbor discussion. ${exact} Compare two options.`,
+  })
+  const loose = runtime.protectExternalResearch({
+    boundary: 'fixture.research',
+    text: JSON.stringify({ query: QUESTION, labNote: 'synthetic-proprietary-HVCL-99' }),
+  })
+  const exactRemoved = exact.length > 0 && !FOUNDER_PERSONAL_CONTEXT_LINES.some(line => embedded.prompt.includes(line))
+  return [
+    check(
+      'ordinary_prose_private_detail_is_not_inferred',
+      proseResult.decision === 'allow' && proseResult.prompt === prose,
+      proseResult.decision,
+    ),
+    check(
+      'exact_personal_fact_line_inside_prose_is_removed',
+      embedded.decision === 'redact' && embedded.prompt.includes('harbor discussion') && embedded.prompt.includes('Compare two options') && exactRemoved,
+      embedded.decision,
+    ),
+    check(
+      'unclassified_research_field_is_not_inferred',
+      loose.text.includes(QUESTION) && loose.text.includes('synthetic-proprietary-HVCL-99'),
+      loose.decision,
+    ),
   ]
 }
 
@@ -407,6 +447,7 @@ export async function runHvclValidation(): Promise<CaseResult[]> {
     ...testFrontierWithholdsFounderContext(),
     ...testInternalExchangeRetained(),
     ...testResearchAllowAndReject(),
+    ...testStructuredFilterLimits(),
     ...testTelemetryAndNamedHelper(),
     ...testAuditRetentionAndAccess(),
     ...testRestartSurvives(),
